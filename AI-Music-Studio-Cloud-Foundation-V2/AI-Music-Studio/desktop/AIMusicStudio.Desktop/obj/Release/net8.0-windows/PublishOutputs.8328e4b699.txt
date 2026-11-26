@@ -1,0 +1,5 @@
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\publish\desktop\AI Music Studio.exe
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\publish\desktop\AI Music Studio.dll
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\publish\desktop\AI Music Studio.deps.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\publish\desktop\AI Music Studio.runtimeconfig.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\publish\desktop\AI Music Studio.pdb

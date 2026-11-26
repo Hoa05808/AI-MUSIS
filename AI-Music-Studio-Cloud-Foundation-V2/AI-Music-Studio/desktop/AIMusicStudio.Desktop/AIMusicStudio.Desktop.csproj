@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AIMusicStudio.Desktop</RootNamespace>
+    <AssemblyName>AI Music Studio</AssemblyName>
+    <!-- Cho phép chạy trên .NET mới hơn (9/10...) khi máy không có .NET 8 -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+</Project>

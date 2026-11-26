@@ -1,0 +1,15 @@
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Release\net8.0-windows\AI Music Studio.exe
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Release\net8.0-windows\AI Music Studio.deps.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Release\net8.0-windows\AI Music Studio.runtimeconfig.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Release\net8.0-windows\AI Music Studio.dll
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Release\net8.0-windows\AI Music Studio.pdb
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AIMusicStudio.Desktop.GeneratedMSBuildEditorConfig.editorconfig
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AIMusicStudio.Desktop.AssemblyInfoInputs.cache
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AIMusicStudio.Desktop.AssemblyInfo.cs
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AIMusicStudio.Desktop.csproj.CoreCompileInputs.cache
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AI Music Studio.dll
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\refint\AI Music Studio.dll
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AI Music Studio.pdb
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AIMusicStudio.Desktop.genruntimeconfig.cache
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\ref\AI Music Studio.dll
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Release\net8.0-windows\AIMusicS.C0076317.Up2Date
