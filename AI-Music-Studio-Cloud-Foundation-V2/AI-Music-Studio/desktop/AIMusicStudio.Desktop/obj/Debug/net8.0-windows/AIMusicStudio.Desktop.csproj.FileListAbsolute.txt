@@ -14,3 +14,9 @@ D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Des
 D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Debug\net8.0-windows\AIMusicStudio.Desktop.genruntimeconfig.cache
 D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Debug\net8.0-windows\ref\AI Music Studio.dll
 D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\obj\Debug\net8.0-windows\AIMusicS.C0076317.Up2Date
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Debug\net8.0-windows\AI Music Studio.exe
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Debug\net8.0-windows\AI Music Studio.deps.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Debug\net8.0-windows\AI Music Studio.runtimeconfig.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Debug\net8.0-windows\AI Music Studio.runtimeconfig.dev.json
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Debug\net8.0-windows\AI Music Studio.dll
+D:\AI-Music-Studio-Cloud-Foundation-V2\AI-Music-Studio\desktop\AIMusicStudio.Desktop\bin\Debug\net8.0-windows\AI Music Studio.pdb

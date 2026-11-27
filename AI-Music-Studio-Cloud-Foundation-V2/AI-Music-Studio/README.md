@@ -11,6 +11,10 @@ Dự án gồm FastAPI Backend và ứng dụng Windows Desktop viết bằng C#
 - SQLite mặc định, có thể cấu hình PostgreSQL; Docker hỗ trợ triển khai Backend.
 - Tài liệu kiến trúc, database, API, cài đặt, bảo mật, Desktop và Cloud.
 
+## AI Studio (mới)
+Desktop có quy trình 4 bước: **Xu hướng → Nhạc AI → Cảnh phố → Xuất video**, và nút chạy tự động cả 4 bước.
+Khi chưa có API key, các bước chạy ở chế độ thử. Cách lấy key: `docs/12_AI_STUDIO.md`.
+
 ## Chạy Backend trên Windows
 Yêu cầu Python 3.11+ và FFmpeg/FFprobe:
 ```powershell
@@ -64,6 +68,7 @@ Lưu ý: V2 mới là nền tảng Cloud cho API/render queue. Chưa phải sả
 9. `docs/09_DESKTOP_GUIDE.md`
 10. `docs/10_CLOUD_DESKTOP_DEPLOYMENT.md`
 11. `docs/11_CLOUD_FOUNDATION_V2.md`
+12. `docs/12_AI_STUDIO.md`
 
 ## Phạm vi và giới hạn
 Đây là bản V1 nền tảng có thể chạy thử, không phải sản phẩm thương mại hoàn chỉnh. Chưa tích hợp dịch vụ tạo nhạc AI, tạo ảnh/video AI, đăng mạng xã hội, đăng nhập người dùng, hàng đợi production hoặc giao diện Web. Cần hoàn thiện các phần này và kiểm thử trên môi trường mục tiêu trước khi đưa vào khai thác.

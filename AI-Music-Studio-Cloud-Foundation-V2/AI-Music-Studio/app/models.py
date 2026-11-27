@@ -47,3 +47,20 @@ class Analysis(Base):
     bpm: Mapped[float] = mapped_column(Float)
     analysis_json: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ProjectBrief(Base):
+    """AI studio state for a project: the trends it came from, the brief, and pipeline progress."""
+    __tablename__ = "project_briefs"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    region: Mapped[str] = mapped_column(String(10), default="VN")
+    trends_json: Mapped[str] = mapped_column(Text, default="{}")
+    brief_json: Mapped[str] = mapped_column(Text, default="{}")
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    music_source: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    street_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # pipeline step: brief, music, street, rendering, done, error
+    step: Mapped[str] = mapped_column(String(30), default="brief")
+    step_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auto: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

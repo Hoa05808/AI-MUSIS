@@ -7,7 +7,12 @@ namespace AIMusicStudio.Desktop;
 public sealed class ApiClient : IDisposable
 {
     private readonly HttpClient _http;
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+    // Backend uses snake_case JSON (project_id, duration_seconds, download_url...).
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
 
     public ApiClient(string baseUrl, string apiKey)
     {
@@ -56,10 +61,38 @@ public sealed class ApiClient : IDisposable
         => await GetAsync<RenderJobDto>($"api/render-jobs/{Uri.EscapeDataString(jobId)}", ct)
            ?? throw new InvalidOperationException("Render job not found.");
 
-    public async Task DownloadRenderAsync(string jobId, string destination, CancellationToken ct = default)
+    public Task DownloadRenderAsync(string jobId, string destination, CancellationToken ct = default)
+        => DownloadAsync($"api/render-jobs/{Uri.EscapeDataString(jobId)}/download", destination, ct);
+
+    public Task DownloadAssetAsync(string assetId, string destination, CancellationToken ct = default)
+        => DownloadAsync($"api/assets/{Uri.EscapeDataString(assetId)}/file", destination, ct);
+
+    // ---- AI studio ----
+    public Task<ProvidersDto> GetProvidersAsync(CancellationToken ct = default)
+        => GetAsync<ProvidersDto>("api/studio/providers", ct);
+
+    public Task<StudioStateDto> CreateStudioProjectAsync(string region, string? genre, string style, CancellationToken ct = default)
+        => PostAsync<StudioStateDto>("api/studio/projects", new { Region = region, Genre = genre, Style = style }, ct);
+
+    public Task<StudioStateDto> GetStudioStateAsync(string projectId, CancellationToken ct = default)
+        => GetAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}", ct);
+
+    public Task<StudioStateDto> MakeMusicAsync(string projectId, CancellationToken ct = default)
+        => PostEmptyAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/music", ct);
+
+    public Task<StudioStateDto> MakeStreetAsync(string projectId, string aspect, bool newCity, CancellationToken ct = default)
+        => PostAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/street?new_city={(newCity ? "true" : "false")}",
+            new { Aspect = aspect }, ct);
+
+    public Task<StudioStateDto> StartStudioRenderAsync(string projectId, string aspect, string style, CancellationToken ct = default)
+        => PostAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/render", new { Aspect = aspect, Style = style }, ct);
+
+    public Task<StudioStateDto> StartAutoAsync(string region, string aspect, string? genre, string style, CancellationToken ct = default)
+        => PostAsync<StudioStateDto>("api/studio/auto", new { Region = region, Aspect = aspect, Genre = genre, Style = style }, ct);
+
+    private async Task DownloadAsync(string path, string destination, CancellationToken ct)
     {
-        using var response = await _http.GetAsync($"api/render-jobs/{Uri.EscapeDataString(jobId)}/download",
-            HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await _http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct);
         await EnsureSuccessAsync(response);
         await using var input = await response.Content.ReadAsStreamAsync(ct);
         await using var output = File.Create(destination);
@@ -119,4 +152,30 @@ public sealed record CreateRenderRequest(string ProjectId, string AudioAssetId, 
 public sealed class ProjectDto { public string Id { get; set; } = ""; public string Name { get; set; } = ""; public string Genre { get; set; } = ""; public string Status { get; set; } = ""; public override string ToString() => $"{Name} ({Genre})"; }
 public sealed class AssetDto { public string Id { get; set; } = ""; public string Kind { get; set; } = ""; public string Filename { get; set; } = ""; public string LicenseStatus { get; set; } = ""; public override string ToString() => $"{Filename} [{Kind}]"; }
 public sealed class AudioAnalysisDto { public double DurationSeconds { get; set; } public double Bpm { get; set; } }
-public sealed class RenderJobDto { public string Id { get; set; } = ""; public string Status { get; set; } = ""; public int Progress { get; set; } public string? Error { get; set; } public string? DownloadUrl { get; set; } }
+public sealed class ProvidersDto { public string Trends { get; set; } = ""; public string Brief { get; set; } = ""; public string Music { get; set; } = ""; public string Street { get; set; } = ""; }
+public sealed class TrendItemDto { public string Title { get; set; } = ""; public string Channel { get; set; } = ""; public long Views { get; set; } }
+public sealed class GenreScoreDto { public string Genre { get; set; } = ""; public long Views { get; set; } public string TopTitle { get; set; } = ""; }
+public sealed class TrendsDto
+{
+    public string Source { get; set; } = ""; public string Region { get; set; } = ""; public string Mode { get; set; } = "";
+    public string SelectedGenre { get; set; } = ""; public List<GenreScoreDto> GenreScores { get; set; } = new();
+    public List<TrendItemDto> Items { get; set; } = new();
+}
+public sealed class BriefDto
+{
+    public string Title { get; set; } = ""; public string Genre { get; set; } = ""; public int Bpm { get; set; }
+    public string Mood { get; set; } = ""; public string MusicPrompt { get; set; } = ""; public string City { get; set; } = "";
+    public string Country { get; set; } = ""; public string StreetSearchQuery { get; set; } = ""; public string Scene { get; set; } = "";
+    public string Reasoning { get; set; } = ""; public string Source { get; set; } = "";
+    public string VisualStyle { get; set; } = "ring"; public List<string> Palette { get; set; } = new();
+}
+public sealed class StreetDto { public string Source { get; set; } = ""; public string City { get; set; } = ""; public string? PageUrl { get; set; } public string? Credit { get; set; } public int Clips { get; set; } }
+public sealed class StudioStateDto
+{
+    public ProjectDto Project { get; set; } = new(); public BriefDto Brief { get; set; } = new(); public TrendsDto Trends { get; set; } = new();
+    public StreetDto? Street { get; set; } public string? MusicSource { get; set; } public string Step { get; set; } = "";
+    public string? Error { get; set; } public bool Auto { get; set; } public List<AssetDto> Assets { get; set; } = new();
+    public RenderJobDto? Render { get; set; }
+    public List<RenderJobDto> Renders { get; set; } = new();
+}
+public sealed class RenderJobDto { public string Aspect { get; set; } = ""; public string Id { get; set; } = ""; public string Status { get; set; } = ""; public int Progress { get; set; } public string? Error { get; set; } public string? DownloadUrl { get; set; } }
