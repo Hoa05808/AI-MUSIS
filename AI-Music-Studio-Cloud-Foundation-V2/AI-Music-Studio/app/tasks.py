@@ -50,7 +50,8 @@ def run_render(job_id: str, final: bool = True) -> dict:
         if pb:
             brief = json.loads(pb.brief_json or "{}")
             title = brief.get("title")
-            subtitle = ", ".join(x for x in (brief.get("city"), brief.get("country")) if x) or None
+            cities = (json.loads(pb.street_json or "{}").get("cities") or [])[:4] or [brief.get("city")]
+            subtitle = ", ".join(x for x in (" · ".join(c for c in cities if c), brief.get("country")) if x) or None
             style = brief.get("visual_style") or DEFAULT_STYLE
             palette = brief.get("palette")
         render_visualizer(audio.path, image.path, output, job.aspect, title=title, subtitle=subtitle,

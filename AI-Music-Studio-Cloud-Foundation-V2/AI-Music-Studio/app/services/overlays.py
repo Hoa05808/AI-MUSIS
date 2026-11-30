@@ -68,6 +68,19 @@ def shadow_text(img: Image.Image, xy, text: str, f, fill=(255, 255, 255, 255), a
     ImageDraw.Draw(img).text(xy, text, font=f, fill=fill, anchor=anchor)
 
 
+def watermark(text: str, size: int, opacity: float, path: str) -> tuple[int, int]:
+    """Small faint text mark (white with a soft shadow) on a transparent PNG; returns its size."""
+    f = font(size, bold=False)
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    tw, th = text_size(probe, text, f)
+    img = Image.new("RGBA", (tw + 12, th + 14), (0, 0, 0, 0))
+    shadow_text(img, (4, 3), text, f, blur=2, alpha=150)
+    a = img.getchannel("A").point(lambda v: int(v * opacity))
+    img.putalpha(a)
+    img.save(path)
+    return img.size
+
+
 # ---------------------------------------------------------------- ring style
 def conic_rainbow(size: int, path: str):
     """Full-saturation hue wheel (angle -> hue) for colouring the circular spectrum."""
@@ -130,7 +143,30 @@ def text_block(width: int, lines: list[tuple[str, int, tuple]], path: str, align
 
 
 # ---------------------------------------------------------------- player style
+def safe_box(w: int, h: int) -> tuple[int, int, int, int]:
+    """(x, y, width, height) of the area phones never cover. Portrait 9:16 is shown zoomed to fill on
+    tall phones (sides cut ~9%) and has the status bar / app buttons at top and bottom."""
+    if h > w:
+        x, y = int(w * 0.09), int(h * 0.06)
+        return x, y, w - 2 * x, h - y - int(h * 0.10)
+    return 0, 0, w, h
+
+
 def player_overlay(w: int, h: int, title: str, subtitle: str | None, path: str) -> dict:
+    """Static 'music player' UI inside the safe area (see safe_box)."""
+    sx, sy, sw, sh = safe_box(w, h)
+    if (sw, sh) != (w, h):
+        geo = _player_overlay(sw, sh, title, subtitle, path)
+        full = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        full.alpha_composite(Image.open(path).convert("RGBA"), (sx, sy))
+        full.save(path)
+        geo = dict(geo, pulse_cx=geo["pulse_cx"] + sx, pulse_cy=geo["pulse_cy"] + sy,
+                   bar_x=geo["bar_x"] + sx, bar_y=geo["bar_y"] + sy)
+        return geo
+    return _player_overlay(w, h, title, subtitle, path)
+
+
+def _player_overlay(w: int, h: int, title: str, subtitle: str | None, path: str) -> dict:
     """Static 'music player' UI: title top-left with close icon, icons top-right, centre pause button,
     translucent glass bar at the bottom. Returns geometry used by the dynamic layers."""
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))

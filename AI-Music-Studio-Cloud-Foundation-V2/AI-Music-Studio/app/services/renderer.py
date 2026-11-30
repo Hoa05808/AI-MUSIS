@@ -23,12 +23,15 @@ class RenderError(RuntimeError):
 
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv"}
-STYLES = ("ring", "player", "line", "neon", "mirror", "wave")
-DEFAULT_STYLE = "ring"
+# "none" = clean video: only the street footage, a small title and the watermark (no sound-wave effect)
+STYLES = ("none", "ring", "player", "line", "neon", "mirror", "wave")
+VISUALIZER_STYLES = STYLES[1:]
+DEFAULT_STYLE = "none"
 DEFAULT_PALETTE = ["0x00f5d4", "0x9b5de5", "0xf15bb5", "0xfee440"]
 # Masks from showfreqs/showwaves: take alpha and push the faint floor to 0 so empty areas are fully clear.
 CLEAN_MASK = "lutyuv=y=if(lt(val\\,40)\\,0\\,255)"
 GRADES = {
+    "none": "eq=contrast=1.05:saturation=1.12:brightness=-0.02,vignette=angle=PI/5",
     "default": "eq=contrast=1.07:saturation=1.22:brightness=-0.03,vignette=angle=PI/4.2",
     "player": "eq=contrast=1.08:saturation=0.95:brightness=-0.06,vignette=angle=PI/4",
     "line": "eq=contrast=1.12:saturation=0.9:brightness=-0.14,vignette=angle=PI/3.5",
@@ -216,6 +219,21 @@ def _style_player(g: _Graph, base: str, audio: str, title: str | None, subtitle:
     return out
 
 
+def _style_clean(g: _Graph, base: str, title: str | None, subtitle: str | None) -> str:
+    """No visualizer: the city footage stays fully visible, with a small title in the lower-left safe area."""
+    w, h = g.w, g.h
+    if not title:
+        return base
+    m = min(w, h)
+    sx, sy, sw, sh = ov.safe_box(w, h)
+    bw = int(sw * 0.9) if h > w else int(w * 0.6)
+    th = ov.text_block(bw, [(title, int(m * 0.05), (255, 255, 255, 245)),
+                            (subtitle or "", int(m * 0.027), (225, 230, 245, 225))], g.file("title.png"), align="left")
+    x = sx if h > w else int(w * 0.04)
+    y = (sy + sh - th) if h > w else int(h - th - h * 0.06)
+    return g.overlay(base, f"{g.still(g.file('title.png'))}:v", x, y)
+
+
 def _style_line(g: _Graph, base: str, title: str | None, subtitle: str | None, palette: list[str]) -> str:
     w, h = g.w, g.h
     m = min(w, h)
@@ -255,7 +273,7 @@ def _style_line(g: _Graph, base: str, title: str | None, subtitle: str | None, p
     v = g.overlay(v, disc, f"{w // 2}-overlay_w/2", f"{cy}-overlay_h/2")
 
     # title below the line
-    bw = int(w * 0.8)
+    bw = min(int(w * 0.8), ov.safe_box(w, h)[2])
     ov.text_block(bw, [(title or "", int(m * 0.05), (255, 255, 255, 255)),
                        (subtitle or "", int(m * 0.028), (225, 230, 245, 230))], g.file("title.png"))
     return g.overlay(v, f"{g.still(g.file('title.png'))}:v", (w - bw) // 2, int(h * (0.70 if w > h else 0.66)))
@@ -264,9 +282,11 @@ def _style_line(g: _Graph, base: str, title: str | None, subtitle: str | None, p
 def _style_bottom(g: _Graph, base: str, style: str, title: str | None, subtitle: str | None,
                   palette: list[str]) -> str:
     """Original neon / mirror / wave styles: palette-coloured visualizer at the bottom + title top-left."""
-    w, h = g.w, g.h
-    band = int(min(w, h) * 0.30)
-    margin = int(h * 0.035)
+    W, h = g.w, g.h
+    sx, sy, sw, sh = ov.safe_box(W, h)
+    w = sw // 2 * 2                      # visualizer width (full width in 16:9, safe width in 9:16)
+    band = int(min(W, h) * 0.30)
+    margin = int(h * 0.035) if sw == W else h - sy - sh
     if style == "wave":
         mask = g.label("mask")
         g.f(f"[1:a]aformat=channel_layouts=mono,highpass=f=150,lowpass=f=6000,"
@@ -289,15 +309,19 @@ def _style_bottom(g: _Graph, base: str, style: str, title: str | None, subtitle:
     g.f(f"[{si}:v]scale={w}:{viz_h}:flags=bilinear,fps=30,scroll=horizontal=0.0025,"
         f"hue=h=35*sin(t*0.4):s=1.3,format=rgba[{viz}g];[{viz}g][{mask}]alphamerge=shortest=1,split[{viz}][{glow}r];"
         f"[{glow}r]gblur=sigma=18,colorchannelmixer=rr=1.3:gg=1.3:bb=1.3:aa=0.95[{glow}]")
-    y = h - viz_h - margin if style != "mirror" else h - viz_h
-    v = g.overlay(base, glow, 0, y)
-    v = g.overlay(v, viz, 0, y)
+    y = h - viz_h - margin if style != "mirror" or sw != W else h - viz_h
+    x = (W - w) // 2
+    v = g.overlay(base, glow, x, y)
+    v = g.overlay(v, viz, x, y)
     if title:
-        m = min(w, h)
-        ov.text_block(int(w * 0.9), [(title, int(m * 0.075), (255, 255, 255, 255)),
-                                     (subtitle or "", int(m * 0.036), (224, 231, 255, 240))],
+        m = min(W, h)
+        portrait = sw != W
+        ov.text_block(int(sw * 0.98) if portrait else int(W * 0.9),
+                      [(title, int(m * 0.075), (255, 255, 255, 255)),
+                       (subtitle or "", int(m * 0.036), (224, 231, 255, 240))],
                       g.file("title.png"), align="left")
-        v = g.overlay(v, f"{g.still(g.file('title.png'))}:v", int(w * 0.05), int(w * 0.04))
+        tx, ty = (sx, sy + int(h * 0.02)) if portrait else (int(W * 0.05), int(W * 0.04))
+        v = g.overlay(v, f"{g.still(g.file('title.png'))}:v", tx, ty)
     return v
 
 
@@ -316,10 +340,12 @@ def render_visualizer(audio: str, background: str, output: str, aspect: str,
         g.add_input(["-stream_loop", "-1", "-i", background] if is_video else ["-loop", "1", "-i", background])
         g.add_input(["-i", audio])
         grade = GRADES.get(style, GRADES["default"])
-        g.f(f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,"
-            f"fps=30,{grade},format=yuv420p[bg]")
+        g.f(f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},"
+            f"setsar=1,fps=30,{grade},unsharp=5:5:0.6:5:5:0,format=yuv420p[bg]")
 
-        if style == "ring":
+        if style == "none":
+            v = _style_clean(g, "bg", title, subtitle)
+        elif style == "ring":
             v = _style_ring(g, "bg", title, subtitle, palette)
         elif style == "player":
             v = _style_player(g, "bg", audio, title, subtitle)
@@ -330,12 +356,24 @@ def render_visualizer(audio: str, background: str, output: str, aspect: str,
 
         # 1 s soft-focus intro: a blurred copy of the first second fades away over the sharp video
         g.f(f"[{v}]split[i1][i2];[i2]trim=0:1.3,setpts=PTS-STARTPTS,gblur=sigma=36,format=rgba,"
-            f"fade=t=out:st=0.15:d=1.1:alpha=1[iblur];[i1][iblur]overlay=eof_action=pass,format=yuv420p[v]")
+            f"fade=t=out:st=0.15:d=1.1:alpha=1[iblur];[i1][iblur]overlay=eof_action=pass,format=yuv420p[vi]")
+
+        # faint copyright mark in the top-left corner, above every other layer
+        if settings.watermark_text.strip():
+            m = min(width, height)
+            ov.watermark(settings.watermark_text.strip(), max(18, int(m * 0.024)), settings.watermark_opacity,
+                         g.file("watermark.png"))
+            wm = g.still(g.file("watermark.png"))
+            sx, sy, _, _ = ov.safe_box(width, height)
+            wx, wy = (sx, sy) if height > width else (int(m * 0.018), int(m * 0.012))
+            g.f(f"[vi][{wm}:v]overlay=x={wx}:y={wy}:shortest=1,format=yuv420p[v]")
+        else:
+            g.f("[vi]null[v]")
 
         cmd = [settings.ffmpeg_bin, "-y", *g.inputs,
                "-filter_complex", ";".join(g.filters), "-map", "[v]", "-map", "1:a",
                "-t", f"{duration:.3f}",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", output]
         _run(cmd)
     return output

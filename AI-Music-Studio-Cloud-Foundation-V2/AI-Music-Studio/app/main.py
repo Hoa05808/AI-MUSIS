@@ -1,3 +1,4 @@
+from typing import Literal
 import json, logging, mimetypes, uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.db import Base, engine, get_db
 from app.models import Project, Asset, RenderJob, Analysis
-from app.schemas import AutoRunCreate, ProjectCreate, RenderCreate, StudioCreate, StudioRender
+from app.schemas import AutoRunCreate, StudioMusic, ProjectCreate, RenderCreate, StudioCreate, StudioRender
 from app.security import require_api_key
 from app.config import settings
 from app.services import pipeline
@@ -44,7 +45,14 @@ async def lifespan(_: FastAPI):
         recover_unfinished_jobs()
     except Exception:
         logger.exception("Could not re-queue unfinished render jobs")
+    if settings.app_env != "test":
+        from app.services import telegram
+        telegram.start()
     yield
+    if settings.app_env != "test":
+        from app.services import telegram
+        telegram.stop()
+        pipeline.shutdown.set()
 
 
 app = FastAPI(title=settings.app_name, version=VERSION, lifespan=lifespan,
@@ -207,9 +215,37 @@ def studio_create(data: StudioCreate):
 def studio_state(project_id: str):
     return _state_or_404(project_id)
 
+@app.post("/api/studio/projects/{project_id}/redo", dependencies=[Depends(require_api_key)])
+def studio_redo(project_id: str, step: Literal["music", "street", "render"]):
+    """Same as Telegram "Sửa lại": redo one step in the background, render, send for review."""
+    _state_or_404(project_id)
+    pipeline.redo(project_id, step)
+    return pipeline.active()
+
+@app.post("/api/studio/projects/{project_id}/telegram", dependencies=[Depends(require_api_key)])
+def studio_send_telegram(project_id: str):
+    from app.services import telegram
+    if not telegram.enabled() or not telegram.owner_chat():
+        raise HTTPException(400, "Telegram chưa cấu hình (token + /start)")
+    _state_or_404(project_id)
+    telegram.send_review_async(project_id)
+    return {"sending": project_id}
+
+@app.get("/api/studio/active", dependencies=[Depends(require_api_key)])
+def studio_active():
+    """What the automatic / Telegram pipeline is working on, so the Desktop can follow it."""
+    return pipeline.active()
+
+@app.delete("/api/studio/projects/{project_id}", dependencies=[Depends(require_api_key)])
+def studio_delete(project_id: str):
+    if not _step(pipeline.delete_project, project_id):
+        raise HTTPException(404, "Project not found")
+    return {"deleted": project_id}
+
 @app.post("/api/studio/projects/{project_id}/music", dependencies=[Depends(require_api_key)])
-def studio_music(project_id: str):
-    _step(pipeline.make_music, project_id)
+def studio_music(project_id: str, data: StudioMusic | None = None):
+    data = data or StudioMusic()
+    _step(pipeline.make_music, project_id, data.vocals, data.new_lyrics)
     return _state_or_404(project_id)
 
 @app.post("/api/studio/projects/{project_id}/street", dependencies=[Depends(require_api_key)])
@@ -225,7 +261,7 @@ def studio_render(project_id: str, data: StudioRender):
 @app.post("/api/studio/auto", dependencies=[Depends(require_api_key)])
 def studio_auto(data: AutoRunCreate):
     """Runs all 4 steps without intervention; poll GET /api/studio/projects/{id} for progress."""
-    return _state_or_404(_step(pipeline.run_auto, data.region, data.aspect, data.genre, data.style))
+    return _state_or_404(_step(pipeline.run_auto, data.region, data.aspect, data.genre, data.style, data.vocals))
 
 @app.get("/api/assets/{asset_id}/file", dependencies=[Depends(require_api_key)])
 def asset_file(asset_id: str, db: Session = Depends(get_db)):

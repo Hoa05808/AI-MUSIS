@@ -43,7 +43,14 @@ CITY_ALIASES = {
     "Hong Kong": ["hong kong", "hong-kong", "hongkong", "kowloon", "mong kok"],
     "Los Angeles": ["los angeles", "los-angeles", "hollywood"],
     "London": ["london", "piccadilly", "soho"],
+    "Bắc Kinh": ["beijing"], "Thâm Quyến": ["shenzhen"], "Quảng Châu": ["guangzhou"], "Trùng Khánh": ["chongqing"],
+    "Đà Nẵng": ["da nang", "danang"], "Hội An": ["hoi an", "hoian"], "Hải Phòng": ["hai phong", "haiphong"],
+    "Huế": ["hue city", "hue vietnam", "hue, vietnam"],
+    "San Francisco": ["san francisco", "san-francisco"], "Las Vegas": ["las vegas", "las-vegas"],
+    "Nice": ["nice france", "nice, france", "cote d'azur", "côte d'azur", "promenade des anglais"],  # "nice" alone is a common word
+    "Abu Dhabi": ["abu dhabi", "abu-dhabi"], "Chiang Mai": ["chiang mai", "chiang-mai", "chiangmai"],
 }
+MAX_CLIPS = 40
 SCENE_WORDS = {"night": "night", "rain": "rain night", "evening": "evening", "day": "day"}
 
 
@@ -106,26 +113,36 @@ def _search_pixabay(query: str, portrait: bool) -> list[dict]:
 
 
 def _best_file(c: dict, portrait: bool) -> dict | None:
-    files = [f for f in c["files"] if (f["height"] > f["width"]) == portrait] or c["files"]
-    # ~1080p (long side 1920) is sharp in the final video and quick to download; 4K is wasted bandwidth.
-    files = sorted(files, key=lambda f: (abs(max(f["width"], f["height"]) - 1920), -(f.get("fps") or 0)))
+    same = [f for f in c["files"] if (f["height"] > f["width"]) == portrait]
+    if same:
+        # ~1080p (long side 1920) is sharp in the final video and quick to download; 4K is wasted bandwidth.
+        files = sorted(same, key=lambda f: (abs(max(f["width"], f["height"]) - 1920), -(f.get("fps") or 0)))
+    elif portrait:
+        # a landscape clip cropped to 9:16 keeps only its height: take the tallest file (up to 4K)
+        # so the 1080x1920 frame is not blown up from a 1080-pixel-tall source
+        files = sorted(c["files"], key=lambda f: (-min(f["height"], 2160), -(f.get("fps") or 0)))
+    else:
+        files = sorted(c["files"], key=lambda f: (abs(max(f["width"], f["height"]) - 1920), -(f.get("fps") or 0)))
     return files[0] if files else None
 
 
-def city_names(city: str) -> list[str]:
-    return CITY_ALIASES.get(city) or [city.lower(), city.lower().replace(" ", "-")]
+def city_names(city: str, search: str | None = None) -> list[str]:
+    name = (search or city).lower()
+    return CITY_ALIASES.get(city) or [name, name.replace(" ", "-")]
 
 
 def _other_city(text: str, city: str) -> bool:
-    """Tagged with a different catalog city (e.g. a Seoul clip found by a Tokyo search)."""
-    from app.services.catalog import CITIES
-    return any(n in text for c in CITIES if c["city"] != city for n in city_names(c["city"]))
+    """Tagged with a different known city (e.g. a Seoul clip found by a Tokyo search)."""
+    from app.services.catalog import all_city_names
+    own = set(city_names(city))
+    return any(n in text and not any(n in o or o in n for o in own)
+               for display, search in all_city_names() if display != city for n in city_names(display, search))
 
 
-def realism_score(c: dict, portrait: bool, city: str | None = None) -> float:
+def realism_score(c: dict, portrait: bool, city: str | None = None, search: str | None = None) -> float:
     """Higher = more likely a sharp, real, street-level scene of `city`. -inf = reject."""
     text = c["text"]
-    if city and not any(n in text for n in city_names(city)):
+    if city and not any(n in text for n in city_names(city, search)):
         return float("-inf")  # search engines also return other cities: the clip must be tagged with ours
     if any(w in text for w in BAD_WORDS):
         return float("-inf")
@@ -137,23 +154,32 @@ def realism_score(c: dict, portrait: bool, city: str | None = None) -> float:
         return float("-inf")
     score = 2.0 * sum(1 for w in GOOD_WORDS if w in text)
     long_side = max(f["width"], f["height"])
-    score += 4 if long_side >= 1920 else 1 if long_side >= 1280 else -4
-    score += 3 if (f["height"] > f["width"]) == portrait else 0
+    if portrait and f["width"] > f["height"]:
+        # cropped to 9:16: sharpness depends on the source height (1080 -> 1.8x blow-up, 2160 -> none)
+        score += 2 if f["height"] >= 2000 else -3 if f["height"] >= 1400 else -6
+    else:
+        score += 4 if long_side >= 1920 else 1 if long_side >= 1280 else -4
+        score += 6 if portrait else 0      # real vertical footage is the sharpest 9:16 source
     score += 3 if 12 <= dur <= 60 else 1 if dur > 60 else 0
     score += 1 if (f.get("fps") or 30) >= 24 else 0
     return score
 
 
-def pick_clips(brief: dict, portrait: bool, count: int) -> list[dict]:
-    city, scene = brief["city"], SCENE_WORDS.get(brief.get("scene", "night"), "")
+def pick_clips(brief: dict, portrait: bool, count: int, city: str | None = None, search: str | None = None,
+               exclude: set[str] | None = None) -> list[dict]:
+    """Best `count` real clips of one city (the brief's city unless `city` is given)."""
+    primary = city is None or city == brief["city"]
+    city = city or brief["city"]
+    name = search or city
+    scene = SCENE_WORDS.get(brief.get("scene", "night"), "")
     queries = list(dict.fromkeys([
-        brief.get("street_search_query") or f"{city} street",
-        f"{city} street walking {scene}".strip(),
-        f"{city} busy street people",
-        f"{city} city {scene}".strip(),
+        (brief.get("street_search_query") if primary else None) or f"{name} street",
+        f"{name} street walking {scene}".strip(),
+        f"{name} busy street people",
+        f"{name} city {scene}".strip(),
     ]))
     searchers = {"pexels": _search_pexels, "pixabay": _search_pixabay}
-    seen, ranked = set(), []
+    seen, ranked = set(exclude or ()), []
     for q in queries:
         for name in configured_sources():
             try:
@@ -164,13 +190,37 @@ def pick_clips(brief: dict, portrait: bool, count: int) -> list[dict]:
                 if c["id"] in seen:
                     continue
                 seen.add(c["id"])
-                s = realism_score(c, portrait, city)
+                s = realism_score(c, portrait, city, search)
                 if s != float("-inf") and not _other_city(c["text"], city):
                     ranked.append((s + random.random(), c))  # small jitter = variety between runs
         if len(ranked) >= count * 4:
             break
     ranked.sort(key=lambda x: x[0], reverse=True)
-    return [c for _, c in ranked[:count]]
+    out = [dict(c, city=city) for _, c in ranked[:count]]
+    return out
+
+
+def segment_length(c: dict, seg: float) -> float:
+    """Seconds a clip adds to the montage (see _montage: cut to seg + fade, overlapping by the fade)."""
+    return max(2.0, min(seg + FADE, float(c.get("duration") or seg) - 0.3)) - FADE
+
+
+def fill_clips(brief: dict, portrait: bool, seconds: float, seg: float) -> list[dict]:
+    """Distinct clips covering `seconds`: the brief's city first; when its footage runs out the montage
+    continues in other cities of the same country, so nothing repeats."""
+    from app.services.catalog import same_country_cities
+    chosen: list[dict] = []
+    covered = 0.0
+    for display, search in same_country_cities(brief["city"], brief.get("country", "")):
+        if covered >= seconds or len(chosen) >= MAX_CLIPS:
+            break
+        want = min(MAX_CLIPS - len(chosen), max(1, int((seconds - covered) / max(seg - 1, 2)) + 2))
+        for c in pick_clips(brief, portrait, want, display, search, {x["id"] for x in chosen}):
+            if covered >= seconds:
+                break
+            chosen.append(c)
+            covered += segment_length(c, seg)
+    return chosen
 
 
 def _download(url: str, path: Path):
@@ -193,8 +243,10 @@ def cut_seconds(bpm: int | float | None) -> float:
     return bars * bar
 
 
-def fetch_street_clip(brief: dict, aspect: str, out_dir: Path, name: str) -> tuple[Path, dict]:
-    """Returns (montage path, info) - info lists sources, city and credits."""
+def fetch_street_clip(brief: dict, aspect: str, out_dir: Path, name: str,
+                      song_seconds: float | None = None) -> tuple[Path, dict]:
+    """Returns (montage path, info) - info lists sources, cities and credits.
+    With song_seconds the montage covers the whole song with distinct clips (no looping)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{name}.mp4"
     portrait = aspect == "9:16"
@@ -202,10 +254,13 @@ def fetch_street_clip(brief: dict, aspect: str, out_dir: Path, name: str) -> tup
         _demo_clip(path, portrait, brief.get("scene", "night"))
         return path, {"source": "demo", "city": brief["city"]}
 
-    clips = pick_clips(brief, portrait, max(1, settings.street_clips))
+    seg = cut_seconds(brief.get("bpm"))
+    if song_seconds:
+        clips = fill_clips(brief, portrait, song_seconds + 1.0, seg)
+    else:
+        clips = pick_clips(brief, portrait, max(1, settings.street_clips))
     if not clips:
         raise RuntimeError(f"Không tìm thấy video phố thật phù hợp cho '{brief['city']}'")
-    seg = cut_seconds(brief.get("bpm"))
     parts = []
     try:
         for i, c in enumerate(clips):
@@ -218,7 +273,9 @@ def fetch_street_clip(brief: dict, aspect: str, out_dir: Path, name: str) -> tup
             part.unlink(missing_ok=True)
     sources = sorted({c["source"] for c in clips})
     credits = [c.get("user") for c in clips]
-    return path, {"source": "+".join(sources), "city": brief["city"], "clips": len(clips),
+    cities = list(dict.fromkeys(c.get("city") or brief["city"] for c in clips))
+    return path, {"source": "+".join(sources), "city": brief["city"], "cities": cities, "clips": len(clips),
+                  "seconds": round(sum(segment_length(c, seg) for c in clips) + FADE, 1),
                   "cut_seconds": round(seg, 2),
                   "credit": ", ".join(dict.fromkeys(x for x in credits if x)),
                   "page_url": clips[0].get("page_url"), "pages": [c.get("page_url") for c in clips]}
@@ -237,14 +294,14 @@ def _montage(parts: list[tuple[Path, float]], out: Path, portrait: bool, seg: fl
         start = min(2.0, max(0.0, dur - length - 0.3))
         lengths.append(length)
         cmd += ["-ss", f"{start:.2f}", "-i", str(p)]
-        filters.append(f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,"
+        filters.append(f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,fps=30,"
                        f"trim=0:{length:.3f},setpts=PTS-STARTPTS,format=yuv420p[v{i}]")
     last, total = "v0", lengths[0]
     for i in range(1, len(parts)):
         filters.append(f"[{last}][v{i}]xfade=transition=fade:duration={FADE}:offset={total - FADE:.3f}[x{i}]")
         last, total = f"x{i}", total + lengths[i] - FADE
     cmd += ["-filter_complex", ";".join(filters), "-map", f"[{last}]", "-an",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(out)]
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", str(out)]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise RuntimeError("Ghép cảnh phố thất bại: " + proc.stderr[-1000:])

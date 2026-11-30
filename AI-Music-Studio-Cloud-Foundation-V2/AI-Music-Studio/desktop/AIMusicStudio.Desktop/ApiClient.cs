@@ -77,8 +77,9 @@ public sealed class ApiClient : IDisposable
     public Task<StudioStateDto> GetStudioStateAsync(string projectId, CancellationToken ct = default)
         => GetAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}", ct);
 
-    public Task<StudioStateDto> MakeMusicAsync(string projectId, CancellationToken ct = default)
-        => PostEmptyAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/music", ct);
+    public Task<StudioStateDto> MakeMusicAsync(string projectId, string vocals, bool newLyrics, CancellationToken ct = default)
+        => PostAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/music",
+            new { Vocals = vocals, NewLyrics = newLyrics }, ct);
 
     public Task<StudioStateDto> MakeStreetAsync(string projectId, string aspect, bool newCity, CancellationToken ct = default)
         => PostAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/street?new_city={(newCity ? "true" : "false")}",
@@ -87,8 +88,17 @@ public sealed class ApiClient : IDisposable
     public Task<StudioStateDto> StartStudioRenderAsync(string projectId, string aspect, string style, CancellationToken ct = default)
         => PostAsync<StudioStateDto>($"api/studio/projects/{Uri.EscapeDataString(projectId)}/render", new { Aspect = aspect, Style = style }, ct);
 
-    public Task<StudioStateDto> StartAutoAsync(string region, string aspect, string? genre, string style, CancellationToken ct = default)
-        => PostAsync<StudioStateDto>("api/studio/auto", new { Region = region, Aspect = aspect, Genre = genre, Style = style }, ct);
+    public Task<StudioStateDto> StartAutoAsync(string region, string aspect, string? genre, string style, string vocals, CancellationToken ct = default)
+        => PostAsync<StudioStateDto>("api/studio/auto", new { Region = region, Aspect = aspect, Genre = genre, Style = style, Vocals = vocals }, ct);
+
+    public Task<ActiveDto> GetActiveAsync(CancellationToken ct = default)
+        => GetAsync<ActiveDto>("api/studio/active", ct);
+
+    public async Task DeleteStudioProjectAsync(string projectId, CancellationToken ct = default)
+    {
+        using var response = await _http.DeleteAsync($"api/studio/projects/{Uri.EscapeDataString(projectId)}", ct);
+        await EnsureSuccessAsync(response);
+    }
 
     private async Task DownloadAsync(string path, string destination, CancellationToken ct)
     {
@@ -168,8 +178,11 @@ public sealed class BriefDto
     public string Country { get; set; } = ""; public string StreetSearchQuery { get; set; } = ""; public string Scene { get; set; } = "";
     public string Reasoning { get; set; } = ""; public string Source { get; set; } = "";
     public string VisualStyle { get; set; } = "ring"; public List<string> Palette { get; set; } = new();
+    public string Vocals { get; set; } = "none"; public LyricsDto? Lyrics { get; set; }
 }
-public sealed class StreetDto { public string Source { get; set; } = ""; public string City { get; set; } = ""; public string? PageUrl { get; set; } public string? Credit { get; set; } public int Clips { get; set; } }
+public sealed class LyricsDto { public string Lang { get; set; } = ""; public string Source { get; set; } = ""; public List<LyricSectionDto> Sections { get; set; } = new(); }
+public sealed class LyricSectionDto { public string Name { get; set; } = ""; public List<string> Lines { get; set; } = new(); }
+public sealed class StreetDto { public string Source { get; set; } = ""; public string City { get; set; } = ""; public string? PageUrl { get; set; } public string? Credit { get; set; } public int Clips { get; set; } public List<string> Cities { get; set; } = new(); }
 public sealed class StudioStateDto
 {
     public ProjectDto Project { get; set; } = new(); public BriefDto Brief { get; set; } = new(); public TrendsDto Trends { get; set; } = new();
@@ -178,4 +191,5 @@ public sealed class StudioStateDto
     public RenderJobDto? Render { get; set; }
     public List<RenderJobDto> Renders { get; set; } = new();
 }
+public sealed class ActiveDto { public int Run { get; set; } public string? ProjectId { get; set; } public string? Kind { get; set; } public string? Step { get; set; } public int Queued { get; set; } }
 public sealed class RenderJobDto { public string Aspect { get; set; } = ""; public string Id { get; set; } = ""; public string Status { get; set; } = ""; public int Progress { get; set; } public string? Error { get; set; } public string? DownloadUrl { get; set; } }

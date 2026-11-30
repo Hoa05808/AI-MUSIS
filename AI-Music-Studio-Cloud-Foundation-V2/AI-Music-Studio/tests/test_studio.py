@@ -68,3 +68,40 @@ def test_auto_pipeline_demo_mode(monkeypatch, tmp_path):
     first_city = st["brief"]["city"]
     st2 = client.post(f"/api/studio/projects/{pid}/street?new_city=true", headers=H, json={"aspect": "9:16"}).json()
     assert st2["brief"]["city"] != first_city
+
+
+def test_delete_studio_project_removes_rows_and_files(monkeypatch):
+    from pathlib import Path
+    from app.db import SessionLocal
+    from app.models import Asset, Project, ProjectBrief, RenderJob
+    monkeypatch.setattr(settings, "youtube_api_key", "")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    c = TestClient(app)
+    pid = c.post("/api/studio/projects", json={"region": "VN"}, headers=H).json()["project"]["id"]
+    f = Path(settings.storage_dir) / "audio" / pid / "x.mp3"
+    f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+    db = SessionLocal()
+    a = Asset(project_id=pid, kind="audio", filename="x.mp3", path=str(f), mime_type="audio/mpeg")
+    db.add(a); db.commit()
+    job = RenderJob(project_id=pid, audio_asset_id=a.id, image_asset_id=a.id, status="running")
+    db.add(job); db.commit(); jid = job.id; db.close()
+
+    assert c.delete(f"/api/studio/projects/{pid}", headers=H).status_code == 400  # render still running
+    db = SessionLocal(); db.get(RenderJob, jid).status = "completed"; db.commit(); db.close()
+
+    assert c.delete(f"/api/studio/projects/{pid}", headers=H).json() == {"deleted": pid}
+    db = SessionLocal()
+    assert db.get(Project, pid) is None and db.get(ProjectBrief, pid) is None
+    assert db.query(Asset).filter(Asset.project_id == pid).count() == 0
+    db.close()
+    assert not f.exists() and not f.parent.exists()
+    assert c.delete(f"/api/studio/projects/{pid}", headers=H).status_code == 404
+
+
+def test_titles_never_repeat_even_with_one_hot_genre():
+    from app.services.brief import new_title
+    used = set()
+    for _ in range(40):
+        t = new_title("EDM", "Bangkok", used)
+        assert t not in used
+        used.add(t)

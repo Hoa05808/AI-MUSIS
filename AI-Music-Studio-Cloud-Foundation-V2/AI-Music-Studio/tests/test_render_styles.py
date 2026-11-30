@@ -19,7 +19,7 @@ def media(tmp_path_factory):
     return d, audio, bg
 
 
-@pytest.mark.parametrize("style", ["ring", "player", "line"])
+@pytest.mark.parametrize("style", ["none", "ring", "player", "line"])
 def test_new_styles_render(media, style, monkeypatch):
     d, audio, bg = media
     monkeypatch.setattr(settings, "storage_dir", str(d / "storage"))
@@ -74,3 +74,23 @@ def test_clips_must_show_the_briefs_city():
     assert realism_score(moscow, False, "Tokyo") == float("-inf")
     assert realism_score(bokeh, False, "Tokyo") == float("-inf")
     assert street._other_city("seoul, myeongdong, tokyo-style street", "Tokyo")
+
+
+def test_montage_covers_song_and_continues_in_same_country(monkeypatch):
+    def fake_pick(brief, portrait, count, city=None, search=None, exclude=None):
+        stock = {"London": 3, "Manchester": 20}.get(city, 0)     # London runs out after 3 clips
+        return [{"id": f"{city}-{i}", "duration": 20, "city": city} for i in range(min(count, stock))]
+
+    monkeypatch.setattr(street, "pick_clips", fake_pick)
+    clips = street.fill_clips({"city": "London", "country": "Anh"}, False, 120, 7.5)
+    ids = [c["id"] for c in clips]
+    assert len(ids) == len(set(ids))                              # no clip repeats
+    assert [c["city"] for c in clips[:3]] == ["London"] * 3 and clips[3]["city"] == "Manchester"
+    assert sum(street.segment_length(c, 7.5) for c in clips) >= 120
+
+
+def test_same_country_city_order():
+    from app.services.catalog import same_country_cities
+    assert same_country_cities("Kyoto", "Nhật Bản")[0] == ("Kyoto", "Kyoto")
+    assert ("Osaka", "Osaka") in same_country_cities("Kyoto", "Nhật Bản")
+    assert same_country_cities("Nowhere", "Không rõ") == [("Nowhere", "Nowhere")]

@@ -16,8 +16,9 @@ from app.db import SessionLocal
 from app.models import Asset, Project, ProjectBrief, RenderJob
 from app.services.brief import make_brief
 from app.services.catalog import CITIES, GENRE_NAMES, pick_city
-from app.services.renderer import DEFAULT_STYLE, STYLES
+from app.services.renderer import DEFAULT_STYLE, STYLES, VISUALIZER_STYLES, audio_duration
 from app.services.music import generate_music
+from app.services.lyrics import VOCALS, write_lyrics
 from app.services.street import fetch_street_clip
 from app.services.trends import fetch_trends
 
@@ -25,6 +26,37 @@ logger = logging.getLogger(__name__)
 
 _pipeline_executor: ThreadPoolExecutor | None = None
 _lock = threading.Lock()
+shutdown = threading.Event()   # set when the API stops, so waiting threads let the process exit
+# What the background pipeline is doing right now (the Desktop follows it like a manual run).
+_active = {"run": 0, "project_id": None, "kind": None, "queued": 0}
+
+
+def _begin(project_id: str, kind: str) -> int:
+    with _lock:
+        _active.update(run=_active["run"] + 1, project_id=project_id, kind=kind,
+                       queued=max(0, _active["queued"] - 1))
+        return _active["run"]
+
+
+def _end(run: int):
+    with _lock:
+        if _active["run"] == run:
+            _active.update(project_id=None, kind=None)
+
+
+def _submit(fn, *args):
+    with _lock:
+        _active["queued"] += 1
+    _executor().submit(fn, *args)
+
+
+def active() -> dict:
+    """The run in progress: {run, project_id, kind ('auto' / 'redo:music' ...), step, queued}."""
+    with _lock:
+        info = dict(_active)
+    st = state(info["project_id"]) if info["project_id"] else None
+    info["step"] = st["step"] if st else None
+    return info
 
 
 class StepError(RuntimeError):
@@ -133,7 +165,7 @@ def create_from_trends(region: str | None = None, auto: bool = False, genre: str
     trends = fetch_trends(region, genre)
     db = SessionLocal()
     try:
-        brief = make_brief(trends, _used_cities(db))
+        brief = make_brief(trends, _used_cities(db), {n for (n,) in db.query(Project.name).all()})
         brief["visual_style"] = style if style in STYLES else DEFAULT_STYLE
         project = Project(name=brief["title"], genre=brief["genre"], description=brief.get("reasoning"))
         db.add(project); db.flush()
@@ -147,11 +179,21 @@ def create_from_trends(region: str | None = None, auto: bool = False, genre: str
 
 
 # ---------- step 2 ----------
-def make_music(project_id: str) -> dict:
+def make_music(project_id: str, vocals: str | None = None, new_lyrics: bool = False) -> dict:
+    """vocals: 'none' (instrumental), 'vi' / 'en' (sung, original lyrics), None = keep the project's choice."""
     db = SessionLocal()
     try:
         project, pb = _get(db, project_id)
         brief = json.loads(pb.brief_json)
+        if vocals in VOCALS:
+            brief["vocals"] = vocals
+        lang = brief.get("vocals", "none")
+        if lang in ("vi", "en"):
+            if new_lyrics or (brief.get("lyrics") or {}).get("lang") != lang:
+                brief["lyrics"] = write_lyrics(brief, lang)
+        pb.brief_json = json.dumps(brief, ensure_ascii=False)
+        pb.step, pb.step_error = "music", None      # visible as "đang tạo nhạc" while ElevenLabs works
+        db.commit()
         name = str(uuid.uuid4())
         path, source = generate_music(brief, Path(settings.storage_dir) / "audio" / project_id, name)
         asset = _add_asset(db, project_id, "audio", path, f"{brief['title']}{path.suffix}")
@@ -177,11 +219,20 @@ def make_street(project_id: str, aspect: str = "16:9", new_city: bool = False) -
             city = pick_city(brief.get("scene", "night"), used)
             brief.update(city=city["city"], country=city["country"], street_search_query=city["query"])
             pb.brief_json, pb.city = json.dumps(brief, ensure_ascii=False), city["city"]
+        pb.step, pb.step_error = "street", None     # visible as "đang tìm cảnh" while clips download
+        db.commit()
+        audio = (db.query(Asset).filter(Asset.project_id == project_id, Asset.kind == "audio")
+                 .order_by(Asset.created_at.desc()).first())
+        try:
+            song_seconds = audio_duration(audio.path) if audio else float(settings.music_length_seconds)
+        except Exception:
+            song_seconds = float(settings.music_length_seconds)
         results, errors, info = [], [], {}
         for asp in aspects_for(aspect):
             try:
                 name = str(uuid.uuid4())
-                path, info_one = fetch_street_clip(brief, asp, Path(settings.storage_dir) / "video" / project_id, name)
+                path, info_one = fetch_street_clip(brief, asp, Path(settings.storage_dir) / "video" / project_id, name,
+                                                   song_seconds)
             except Exception as exc:  # e.g. no portrait footage: the other format is cropped instead
                 errors.append(f"{asp}: {exc}")
                 continue
@@ -257,22 +308,176 @@ def _executor() -> ThreadPoolExecutor:
         return _pipeline_executor
 
 
-def _continue(project_id: str, aspect: str, style: str | None):
+def _remember_aspect(project_id: str, aspect: str):
+    db = SessionLocal()
     try:
-        make_music(project_id)
+        pb = db.get(ProjectBrief, project_id)
+        if pb:
+            brief = json.loads(pb.brief_json or "{}")
+            brief["aspect"] = aspect
+            pb.brief_json = json.dumps(brief, ensure_ascii=False)
+            db.commit()
+    finally:
+        db.close()
+
+
+def _project_aspect(project_id: str) -> str:
+    st = state(project_id) or {}
+    if (st.get("brief") or {}).get("aspect"):
+        return st["brief"]["aspect"]
+    aspects = (st.get("street") or {}).get("aspects") or []
+    return "both" if len(aspects) > 1 else (aspects[0] if aspects else settings.auto_aspect)
+
+
+def wait_render(project_id: str, timeout: float = 3 * 3600, poll: float = 5.0) -> tuple[str, str | None]:
+    """Block until the project's render finishes: returns (step, error)."""
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        st = state(project_id) or {}
+        if st.get("step") in ("done", "error"):
+            return st["step"], st.get("error")
+        if shutdown.wait(poll):
+            return "stopped", None
+    return "error", "Xuất video quá lâu (hết thời gian chờ)"
+
+
+def _notify_error(project_id: str, exc: Exception | str):
+    from app.services import telegram
+    if telegram.enabled():
+        try:
+            telegram.send_error(project_id, str(exc))
+        except Exception:
+            logger.exception("Telegram error notice failed")
+
+
+def _finish(project_id: str):
+    """After a render was started by an automatic run: wait, then send the videos for review."""
+    from app.services import telegram
+    if not telegram.enabled():
+        return
+    step, error = wait_render(project_id)
+    if step == "stopped":
+        return
+    if step != "done":
+        return _notify_error(project_id, error or "Xuất video lỗi")
+    telegram.send_review_async(project_id)
+
+
+def _continue(project_id: str, aspect: str, style: str | None, vocals: str | None = None):
+    run = _begin(project_id, "auto")
+    try:
+        _continue_steps(project_id, aspect, style, vocals)
+    finally:
+        _end(run)
+
+
+def _continue_steps(project_id: str, aspect: str, style: str | None, vocals: str | None = None):
+    try:
+        _remember_aspect(project_id, aspect)
+        make_music(project_id, vocals)
         make_street(project_id, aspect)
         start_render(project_id, aspect, style)
-    except Exception:
+    except Exception as exc:
         logger.exception("Auto pipeline for %s stopped", project_id)  # step error already recorded
+        return _notify_error(project_id, exc)
+    _finish(project_id)
+
+
+def _redo(project_id: str, step: str):
+    run = _begin(project_id, f"redo:{step}")
+    try:
+        _redo_steps(project_id, step)
+    finally:
+        _end(run)
+
+
+def _redo_steps(project_id: str, step: str):
+    try:
+        aspect = _project_aspect(project_id)
+        if step == "music":
+            make_music(project_id, None, new_lyrics=True)
+            make_street(project_id, aspect)          # footage re-fitted to the new song's length
+            start_render(project_id, aspect)
+        elif step == "street":
+            make_street(project_id, aspect, new_city=True)
+            start_render(project_id, aspect)
+        elif step == "render":
+            import random
+            current = ((state(project_id) or {}).get("brief") or {}).get("visual_style")
+            start_render(project_id, aspect, random.choice([s for s in VISUALIZER_STYLES if s != current]))
+        elif step == "fxoff":
+            start_render(project_id, aspect, "none")
+        else:
+            raise StepError(f"Không rõ bước cần làm lại: {step}")
+    except Exception as exc:
+        logger.exception("Redo %s for %s failed", step, project_id)
+        return _notify_error(project_id, exc)
+    _finish(project_id)
+
+
+def redo(project_id: str, step: str):
+    """Redo one step (music / street / render) in the background, then render and send for review."""
+    _submit(_redo, project_id, step)
 
 
 def run_auto(region: str | None = None, aspect: str = "16:9", genre: str | None = None,
-             style: str | None = None) -> str:
+             style: str | None = None, vocals: str | None = None) -> str:
     """Step 1 runs now (so the caller gets the project id); steps 2-4 continue in the background."""
     project_id = create_from_trends(region, auto=True, genre=genre, style=style)
-    _executor().submit(_continue, project_id, aspect, style)
+    _submit(_continue, project_id, aspect, style, vocals)
     return project_id
 
 
 def options() -> dict:
-    return {"genres": GENRE_NAMES, "styles": list(STYLES), "cities": [c["city"] for c in CITIES]}
+    return {"genres": GENRE_NAMES, "styles": list(STYLES), "cities": [c["city"] for c in CITIES],
+            "vocals": list(VOCALS)}
+
+
+def delete_project(project_id: str) -> bool:
+    """Deletes a project, its brief, assets, analyses, render jobs and their files inside storage.
+    Videos the user saved elsewhere (e.g. exports/) are left alone. Refuses while a render is running."""
+    from app.models import Analysis
+    db = SessionLocal()
+    try:
+        project = db.get(Project, project_id)
+        if not project:
+            return False
+        jobs = db.query(RenderJob).filter(RenderJob.project_id == project_id).all()
+        if any(j.status in ("queued", "running", "retrying") for j in jobs):
+            raise StepError("Dự án đang xuất video, hãy đợi xong rồi mới xóa.")
+        assets = db.query(Asset).filter(Asset.project_id == project_id).all()
+        files = [a.path for a in assets] + [j.output_path for j in jobs if j.output_path]
+        files += [str(t) for f in files if f.endswith(".mp4") for t in Path(f).parent.glob(Path(f).stem + ".tg*.mp4")]
+        asset_ids = [a.id for a in assets]
+        if asset_ids:
+            db.query(Analysis).filter(Analysis.asset_id.in_(asset_ids)).delete(synchronize_session=False)
+        for j in jobs:
+            db.delete(j)
+        db.flush()
+        for a in assets:
+            db.delete(a)
+        brief = db.get(ProjectBrief, project_id)
+        if brief:
+            db.delete(brief)
+        db.flush()
+        db.delete(project)
+        db.commit()
+    finally:
+        db.close()
+    root = Path(settings.storage_dir).resolve()
+    for f in files:
+        try:
+            p = Path(f).resolve()
+            if root in p.parents and p.is_file():
+                p.unlink()
+        except OSError:
+            logger.warning("Could not delete %s", f)
+    for sub in ("audio", "video"):
+        d = root / sub / project_id
+        try:
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+        except OSError:
+            pass
+    return True

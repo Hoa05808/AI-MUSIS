@@ -302,3 +302,86 @@ public sealed class Badge : Label
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine);
     }
 }
+
+/// <summary>Dark project list. The selected row shows a red "Xóa" pill; clicking it raises DeleteClicked.</summary>
+public sealed class ProjectListBox : ListBox
+{
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private int _prevSelected = -1, _hoverPill = -1;
+    public event Action<object>? DeleteClicked;
+
+    public ProjectListBox()
+    {
+        DrawMode = DrawMode.OwnerDrawFixed;
+        ItemHeight = 34;
+        BorderStyle = BorderStyle.None;
+        BackColor = Theme.Surface;
+        ForeColor = Theme.Text;
+        Font = Theme.Body;
+        IntegralHeight = false;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    private Rectangle PillRect(int index)
+    {
+        var r = GetItemRectangle(index);
+        return new Rectangle(r.Right - 52, r.Top + 6, 44, r.Height - 12);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_LBUTTONDOWN) _prevSelected = SelectedIndex;  // selection before this click
+        base.WndProc(ref m);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        int i = IndexFromPoint(e.Location);
+        if (e.Button == MouseButtons.Left && i >= 0 && i == SelectedIndex && i == _prevSelected
+            && PillRect(i).Contains(e.Location) && Enabled)
+            DeleteClicked?.Invoke(Items[i]);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int i = IndexFromPoint(e.Location);
+        int hover = i >= 0 && i == SelectedIndex && PillRect(i).Contains(e.Location) ? i : -1;
+        Cursor = hover >= 0 ? Cursors.Hand : Cursors.Default;
+        if (hover != _hoverPill) { _hoverPill = hover; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoverPill >= 0) { _hoverPill = -1; Invalidate(); }
+    }
+
+    protected override void OnSelectedIndexChanged(EventArgs e) { base.OnSelectedIndexChanged(e); Invalidate(); }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        bool sel = (e.State & DrawItemState.Selected) != 0;
+        using (var bg = new SolidBrush(sel ? Theme.Surface2 : Theme.Surface)) g.FillRectangle(bg, e.Bounds);
+        if (sel) using (var bar = new SolidBrush(Theme.Accent)) g.FillRectangle(bar, e.Bounds.Left, e.Bounds.Top + 6, 3, e.Bounds.Height - 12);
+        int textRight = sel ? e.Bounds.Right - 58 : e.Bounds.Right - 6;
+        TextRenderer.DrawText(g, GetItemText(Items[e.Index]), Font,
+            new Rectangle(e.Bounds.Left + 12, e.Bounds.Top, textRight - e.Bounds.Left - 12, e.Bounds.Height),
+            sel ? Color.White : Theme.Text,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        if (!sel) return;
+        var pill = PillRect(e.Index);
+        bool hot = _hoverPill == e.Index;
+        using var path = Theme.Rounded(pill, pill.Height / 2);
+        using var fill = new SolidBrush(hot ? Theme.Error : Color.FromArgb(45, Theme.Error));
+        using var pen = new Pen(Color.FromArgb(150, Theme.Error));
+        g.FillPath(fill, path);
+        g.DrawPath(pen, path);
+        TextRenderer.DrawText(g, "Xóa", Theme.Small, pill, hot ? Color.White : Theme.Error,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine);
+    }
+}

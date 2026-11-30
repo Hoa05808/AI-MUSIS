@@ -32,7 +32,7 @@ public sealed class MainForm : Form
         new(3, "Cảnh phố", "Một thành phố cho mỗi bài"),
         new(4, "Xuất và duyệt", "Render video và xem lại"),
     };
-    private readonly ComboBox _projects = DarkCombo(220);
+    private readonly ProjectListBox _projects = new() { Height = 238, Margin = new Padding(0, 4, 0, 8) };
 
     // pages
     private readonly Panel[] _pages = new Panel[4];
@@ -45,6 +45,12 @@ public sealed class MainForm : Form
     private readonly ListView _genreList = new();
     private readonly ComboBox _genre = DarkCombo(220);
     private readonly ComboBox _style = DarkCombo(260);
+    private readonly CheckBox _fx = new()
+    {
+        Text = "Thêm hiệu ứng sóng nhạc (mặc định: không, để cảnh phố hiện rõ)", Checked = false, AutoSize = true,
+        ForeColor = Theme.Text, Font = Theme.Bold, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+        Margin = new Padding(0, 4, 0, 8),
+    };
     private static readonly string[] Genres = { "Vinahouse", "Lofi Chill", "Ballad", "Rap / Hip-hop", "EDM", "V-Pop" };
     private static readonly (string key, string label)[] Styles =
         { ("ring", "Vòng tròn 7 màu"), ("player", "Trình phát nhạc"), ("line", "Đường sáng giữa"),
@@ -62,6 +68,9 @@ public sealed class MainForm : Form
     private readonly Label _musicStatus = Theme.Label("Chưa có nhạc", Theme.H2, Color.White);
     private readonly Label _musicPrompt = Theme.Label("", Theme.Body, Theme.Muted);
     private readonly Label _analysis = Theme.Label("", Theme.Body, Theme.Accent2);
+    private readonly ComboBox _vocals = DarkCombo(300);
+    private readonly RoundButton _btnNewLyrics = new("Viết lời khác + tạo lại");
+    private readonly Label _lyrics = Theme.Label("", Theme.Body, Theme.Text);
 
     // step 3
     private readonly ComboBox _aspect = DarkCombo(240);
@@ -101,6 +110,8 @@ public sealed class MainForm : Form
 
         _region.Items.AddRange(new object[] { "VN · Việt Nam", "US · Mỹ", "KR · Hàn Quốc", "JP · Nhật Bản" });
         _region.SelectedIndex = 0;
+        _vocals.Items.AddRange(new object[] { "Không lời · chỉ beat", "Có giọng hát · Tiếng Việt", "Có giọng hát · Tiếng Anh" });
+        _vocals.SelectedIndex = 1;
         _aspect.Items.AddRange(new object[] { "Cả hai · 16:9 + 9:16", "16:9 · YouTube", "9:16 · TikTok / Shorts / Reels" });
         _aspect.SelectedIndex = 0;
         _genre.Items.Add("Tự động · hot nhất");
@@ -114,13 +125,51 @@ public sealed class MainForm : Form
         ShowPage(0);
         ApplyState(null);
         Log("AI Music Studio đã khởi động.");
+        _watch.Tick += async (_, _) => await WatchActiveAsync();
+        _watch.Start();
     }
 
     private string TrendRegion => _region.Text.Split(' ')[0];
+    private bool _vocalsTouched;
+    // Follows runs started outside this window (Telegram /tao, "Sửa lại", schedule) like a manual run.
+    private readonly System.Windows.Forms.Timer _watch = new() { Interval = 4000 };
+    private bool _watching;
+    private int _followedRun = -1;
+
+    private async Task WatchActiveAsync()
+    {
+        if (_watching || _busy || _api == null || _loadingProjects) return;
+        _watching = true;
+        try
+        {
+            var a = await _api.GetActiveAsync(_closing.Token);
+            if (a.ProjectId == null || _busy) return;
+            bool working = a.Step is "music" or "street" or "rendering";
+            if (a.Run != _followedRun)
+            {
+                _followedRun = a.Run;
+                Log(a.Kind switch
+                {
+                    "redo:music" => "Telegram: đang tạo nhạc lại…",
+                    "redo:street" => "Telegram: đang đổi cảnh thành phố…",
+                    "redo:render" => "Telegram: đang xuất video lại…",
+                    _ => "Đang chạy tự động (Telegram / lịch)…",
+                } + (a.Queued > 0 ? $" Còn {a.Queued} bài đang chờ." : ""));
+                if (a.ProjectId != _state?.Project.Id) await RefreshProjectsAsync(a.ProjectId);
+                else if (working) await LoadProjectAsync(a.ProjectId);
+            }
+            else if (working && a.ProjectId == _state?.Project.Id)
+                await LoadProjectAsync(a.ProjectId);   // resume following after a pause
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        finally { _watching = false; }
+    }
+    private static string VocalName(string? v) => v switch { "vi" => " · giọng hát tiếng Việt", "en" => " · giọng hát tiếng Anh", _ => " · không lời" };
+    private string Vocals => _vocals.SelectedIndex switch { 1 => "vi", 2 => "en", _ => "none" };
     private string Aspect => _aspect.SelectedIndex switch { 1 => "16:9", 2 => "9:16", _ => "both" };
     private static string AspectName(string a) => a == "both" ? "16:9 + 9:16" : a;
     private string? Genre => _genre.SelectedIndex <= 0 ? null : Genres[_genre.SelectedIndex - 1];
-    private string Style => Styles[Math.Max(0, _style.SelectedIndex)].key;
+    private string Style => _fx.Checked ? Styles[Math.Max(0, _style.SelectedIndex)].key : "none";
 
     private static ComboBox DarkCombo(int width) => new DarkComboBox { Width = width, Margin = new Padding(0, 4, 12, 10) };
 
@@ -216,7 +265,11 @@ public sealed class MainForm : Form
         sep.Margin = new Padding(0, 22, 0, 6);
         side.Controls.Add(sep);
         _projects.Width = 258;
+        DarkScrollbars(_projects);
         side.Controls.Add(_projects);
+        var hint = Theme.Label("Bấm vào dự án để mở, bấm \"Xóa\" để xóa.", Theme.Small, Theme.Muted);
+        hint.Margin = new Padding(0, 0, 0, 6);
+        side.Controls.Add(hint);
         var refresh = new RoundButton("Làm mới danh sách", ButtonKind.Ghost) { Width = 258 };
         refresh.Click += async (_, _) => await RefreshProjectsAsync(_state?.Project.Id);
         side.Controls.Add(refresh);
@@ -341,13 +394,18 @@ public sealed class MainForm : Form
     private Panel BuildMusicPage()
     {
         var (page, stack) = Page(1, "Nhạc AI",
-            "Tạo một bài nhạc mới (không lời) theo thể loại, BPM và cảm xúc trong định hướng. Bạn cũng có thể dùng file nhạc của riêng bạn.");
+            "Tạo một bài nhạc mới theo thể loại, BPM và cảm xúc trong định hướng: chỉ beat, hoặc có giọng hát với lời gốc do AI viết. Bạn cũng có thể dùng file nhạc của riêng bạn.");
         var (_, card) = AddCard(1, stack, "BÀI NHẠC");
+        card.Controls.Add(Row(_vocals));
         card.Controls.Add(_musicStatus);
         card.Controls.Add(_musicPrompt);
         WrapLabel(1, _musicPrompt, 44);
         card.Controls.Add(Row(_btnMusic, _btnPlay, _btnUploadMusic, _btnAnalyze));
         card.Controls.Add(_analysis);
+        var (_, lyr) = AddCard(1, stack, "LỜI BÀI HÁT");
+        lyr.Controls.Add(_lyrics);
+        WrapLabel(1, _lyrics, 44);
+        lyr.Controls.Add(Row(_btnNewLyrics));
         var (_, note) = AddCard(1, stack, "LƯU Ý BẢN QUYỀN");
         var text = Theme.Label("Nhạc được tạo mới, chỉ lấy cảm hứng từ thể loại đang hot. Trước khi kiếm tiền trên YouTube/TikTok, hãy kiểm tra điều khoản sử dụng thương mại của dịch vụ tạo nhạc bạn dùng.", Theme.Body, Theme.Muted);
         note.Controls.Add(text);
@@ -374,7 +432,10 @@ public sealed class MainForm : Form
         var (page, stack) = Page(3, "Xuất và duyệt",
             "Ghép nhạc với cảnh phố, thêm tên bài, tên thành phố và hiệu ứng sóng nhạc. Xem lại video trước khi đăng.");
         var (_, look) = AddCard(3, stack, "HIỆU ỨNG SÓNG NHẠC");
+        look.Controls.Add(_fx);
         look.Controls.Add(Row(_style));
+        _style.Enabled = false;
+        _fx.CheckedChanged += (_, _) => _style.Enabled = _fx.Checked;
         var styleNote = Theme.Label("Vòng tròn 7 màu: vòng sóng cầu vồng quanh khung tròn, tên bài và sóng cột trắng bên dưới. "
             + "Trình phát nhạc: tên bài góc trái, nhịp tim trắng ở giữa, thanh sóng âm chạy ở dưới. "
             + "Đường sáng giữa: sóng đối xứng, đĩa nhạc phát sáng, hạt sáng bay ra. Mọi kiểu đều nhảy theo bass và có hiệu ứng mờ dần 1 giây ở đầu video.", Theme.Body, Theme.Muted);
@@ -403,7 +464,9 @@ public sealed class MainForm : Form
         _btnTrend.Click += async (_, _) => await Step(0, "Đang tìm xu hướng và viết định hướng…",
             ct => _api!.CreateStudioProjectAsync(TrendRegion, Genre, Style, ct), s => $"Dự án mới: {s.Brief.Title} ({s.Brief.Genre}) — {s.Brief.City}", refreshProjects: true);
         _btnMusic.Click += async (_, _) => await Step(1, "Đang tạo nhạc (có thể mất 1–3 phút)…",
-            ct => _api!.MakeMusicAsync(_state!.Project.Id, ct), s => $"Đã tạo nhạc ({SourceName(s.MusicSource)}).");
+            ct => _api!.MakeMusicAsync(_state!.Project.Id, Vocals, false, ct), s => $"Đã tạo nhạc ({SourceName(s.MusicSource)}{VocalName(s.Brief.Vocals)}).");
+        _btnNewLyrics.Click += async (_, _) => await Step(1, "Đang viết lời mới và tạo lại nhạc (1–3 phút)…",
+            ct => _api!.MakeMusicAsync(_state!.Project.Id, Vocals, true, ct), s => $"Đã tạo lại nhạc với lời mới{VocalName(s.Brief.Vocals)}.");
         _btnStreet.Click += async (_, _) => await Step(2, "Đang tìm cảnh phố…",
             ct => _api!.MakeStreetAsync(_state!.Project.Id, Aspect, false, ct), s => $"Cảnh phố: {s.Brief.City} ({SourceName(s.Street?.Source)}).");
         _btnNewCity.Click += async (_, _) => await Step(2, "Đang đổi sang thành phố khác…",
@@ -418,6 +481,8 @@ public sealed class MainForm : Form
         _btnSaveAll.Click += async (_, _) => await SaveAllAsync();
         _btnUploadMusic.Click += async (_, _) => await UploadMusicAsync();
         _btnAnalyze.Click += async (_, _) => await AnalyzeAsync();
+        _vocals.SelectionChangeCommitted += (_, _) => { _vocalsTouched = true; UpdateButtons(); };
+        _projects.DeleteClicked += async item => { if (item is ProjectDto p) await DeleteProjectAsync(p); };
         _projects.SelectedIndexChanged += async (_, _) =>
         {
             if (_loadingProjects || _projects.SelectedItem is not ProjectDto p || p.Id == _state?.Project.Id) return;
@@ -446,6 +511,7 @@ public sealed class MainForm : Form
     // ------------------------------------------------------------------ state -> UI
     private void ApplyState(StudioStateDto? s)
     {
+        if (s?.Project.Id != _state?.Project.Id) _vocalsTouched = false;  // another project: show its own choice
         _state = s;
         bool hasProject = s != null;
         bool hasAudio = s?.Assets.Any(a => a.Kind == "audio") == true;
@@ -496,19 +562,30 @@ public sealed class MainForm : Form
                 _trendList.Items.Add(new ListViewItem(new[] { (n++).ToString(), t.Title, t.Views.ToString("N0") }));
             _trendList.EndUpdate();
             var styleIndex = Array.FindIndex(Styles, x => x.key == s.Brief.VisualStyle);
-            if (styleIndex >= 0 && !_busy) _style.SelectedIndex = styleIndex;
+            if (!_busy)
+            {
+                _fx.Checked = styleIndex >= 0;          // "none" (or unknown) = no sound-wave effect
+                if (styleIndex >= 0) _style.SelectedIndex = styleIndex;
+            }
         }
 
         // step 2
         _musicStatus.Text = hasAudio ? $"Đã có nhạc · {SourceName(s!.MusicSource ?? "upload")}" : "Chưa có nhạc";
         _musicPrompt.Text = hasProject ? "Mô tả gửi cho AI: " + s!.Brief.MusicPrompt : "";
+        if (hasProject && !_busy && !_vocalsTouched)
+            _vocals.SelectedIndex = s!.Brief.Vocals switch { "vi" => 1, "en" => 2, "none" => 0, _ => _vocals.SelectedIndex };
+        var lyr = s?.Brief.Lyrics;
+        _lyrics.Text = lyr == null || s!.Brief.Vocals == "none"
+            ? "Chọn \"Có giọng hát\" rồi bấm \"Tạo nhạc AI\": AI sẽ viết lời gốc (không chép bài nào) và ElevenLabs hát theo lời đó."
+            : (lyr.Source == "claude" ? "Lời do Claude viết" : "Lời mẫu có sẵn (thêm key Claude để AI viết lời riêng cho từng bài)")
+              + "\r\n\r\n" + string.Join("\r\n\r\n", lyr.Sections.Select(x => $"[{x.Name}]\r\n" + string.Join("\r\n", x.Lines)));
 
         // step 3
         _cityBig.Text = hasProject ? $"{s!.Brief.City}, {s.Brief.Country}" : "—";
         _streetInfo.Text = s?.Street == null
             ? "Thành phố được chọn ngẫu nhiên theo không khí bài nhạc và không lặp lại giữa các bài."
             : s.Street.Source != "demo"
-                ? $"Ghép {Math.Max(1, s.Street.Clips)} cảnh phố quay thật từ {SourceName(s.Street.Source)}, đổi cảnh theo nhịp bài hát (đã lọc bỏ hoạt hình/3D, ưu tiên Full HD){(string.IsNullOrEmpty(s.Street.Credit) ? "" : " · quay bởi " + s.Street.Credit)}. Miễn phí, được dùng thương mại."
+                ? $"Ghép {Math.Max(1, s.Street.Clips)} cảnh phố quay thật{(s.Street.Cities.Count > 1 ? " ở " + string.Join(", ", s.Street.Cities) : "")} từ {SourceName(s.Street.Source)}, đủ cả bài không lặp cảnh, đổi cảnh theo nhịp (đã lọc bỏ hoạt hình/3D, ưu tiên Full HD){(string.IsNullOrEmpty(s.Street.Credit) ? "" : " · quay bởi " + s.Street.Credit)}. Miễn phí, được dùng thương mại."
                 : "Chế độ thử: nền chuyển động tự tạo (thêm Pexels hoặc Pixabay API key để dùng video phố thật).";
 
         // step 4
@@ -566,6 +643,7 @@ public sealed class MainForm : Form
         bool hasStreet = s?.Assets.Any(a => a.Kind is "video" or "image") == true;
         bool rendered = s?.Render?.Status == "completed";
         _btnAuto.Enabled = _btnTrend.Enabled = idle;
+        _btnNewLyrics.Enabled = idle && hasProject && Vocals != "none";
         _btnMusic.Enabled = _btnUploadMusic.Enabled = _btnStreet.Enabled = _btnNewCity.Enabled = idle && hasProject;
         _btnPlay.Enabled = _btnAnalyze.Enabled = idle && hasAudio;
         _btnPreviewStreet.Enabled = idle && s?.Assets.Any(a => a.Kind == "video") == true;
@@ -656,6 +734,26 @@ public sealed class MainForm : Form
             if (target != null && target.Id != _state?.Project.Id) await LoadProjectAsync(target.Id);
         }
         catch (Exception ex) { _loadingProjects = false; Log("Lỗi tải danh sách dự án: " + ex.Message); }
+    }
+
+    private async Task DeleteProjectAsync(ProjectDto p)
+    {
+        if (_api == null || _busy) return;
+        var answer = MessageBox.Show(this,
+            $"Xóa dự án \"{p.Name}\"?\r\n\r\nNhạc, cảnh phố và video của dự án trong phần mềm sẽ bị xóa hẳn, không khôi phục được.\r\nVideo bạn đã lưu ra ngoài (ví dụ thư mục exports) vẫn giữ nguyên.",
+            "Xóa dự án", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) return;
+        try
+        {
+            await _api.DeleteStudioProjectAsync(p.Id, _closing.Token);
+            Log($"Đã xóa dự án \"{p.Name}\".");
+            if (_state?.Project.Id == p.Id) ApplyState(null);
+            await RefreshProjectsAsync(null);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "AI Music Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task LoadProjectAsync(string projectId)
@@ -758,10 +856,10 @@ public sealed class MainForm : Form
     {
         if (_api == null) return;
         SetBusy(true, 0);
-        Log($"Chạy tự động: {(Genre ?? "thể loại hot nhất")} · {TrendRegion} → tạo nhạc → cảnh phố → xuất video {AspectName(Aspect)} ({_style.Text})…");
+        Log($"Chạy tự động: {(Genre ?? "thể loại hot nhất")} · {TrendRegion} → tạo nhạc → cảnh phố → xuất video {AspectName(Aspect)} ({(_fx.Checked ? _style.Text : "không hiệu ứng")})…");
         try
         {
-            var s = await _api.StartAutoAsync(TrendRegion, Aspect, Genre, Style, _closing.Token);
+            var s = await _api.StartAutoAsync(TrendRegion, Aspect, Genre, Style, Vocals, _closing.Token);
             _state = s;
             Log($"Dự án: {s.Brief.Title} ({s.Brief.Genre}, {s.Brief.Bpm} BPM) — {s.Brief.City}, {s.Brief.Country}");
             await RefreshProjectsAsync(s.Project.Id);

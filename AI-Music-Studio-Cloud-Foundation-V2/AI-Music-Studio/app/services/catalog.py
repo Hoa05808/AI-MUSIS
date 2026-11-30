@@ -102,6 +102,47 @@ def detect_genre(titles: list[str]) -> str:
     return best if scores[best] > 0 else "V-Pop"
 
 
+# When one city runs out of distinct real footage, the montage continues in another city of the same
+# country (display name, English name used for searching and tag matching). Catalog cities come first.
+COUNTRY_CITIES = {
+    "Nhật Bản": [("Tokyo", "Tokyo"), ("Kyoto", "Kyoto"), ("Osaka", "Osaka"), ("Yokohama", "Yokohama"), ("Fukuoka", "Fukuoka")],
+    "Hàn Quốc": [("Seoul", "Seoul"), ("Busan", "Busan"), ("Incheon", "Incheon")],
+    "Trung Quốc": [("Hong Kong", "Hong Kong"), ("Shanghai", "Shanghai"), ("Bắc Kinh", "Beijing"), ("Thâm Quyến", "Shenzhen"),
+                   ("Quảng Châu", "Guangzhou"), ("Trùng Khánh", "Chongqing")],
+    "Thái Lan": [("Bangkok", "Bangkok"), ("Chiang Mai", "Chiang Mai"), ("Pattaya", "Pattaya"), ("Phuket", "Phuket")],
+    "Việt Nam": [("TP. Hồ Chí Minh", "Ho Chi Minh City"), ("Hà Nội", "Hanoi"), ("Đà Nẵng", "Da Nang"), ("Hội An", "Hoi An"),
+                 ("Hải Phòng", "Hai Phong"), ("Huế", "Hue")],
+    "Mỹ": [("New York", "New York"), ("Los Angeles", "Los Angeles"), ("Chicago", "Chicago"), ("San Francisco", "San Francisco"),
+           ("Las Vegas", "Las Vegas"), ("Miami", "Miami")],
+    "Pháp": [("Paris", "Paris"), ("Lyon", "Lyon"), ("Marseille", "Marseille"), ("Nice", "Nice")],
+    "Anh": [("London", "London"), ("Manchester", "Manchester"), ("Liverpool", "Liverpool"), ("Edinburgh", "Edinburgh"),
+            ("Birmingham", "Birmingham")],
+    "Hà Lan": [("Amsterdam", "Amsterdam"), ("Rotterdam", "Rotterdam"), ("Utrecht", "Utrecht")],
+    "Bồ Đào Nha": [("Lisbon", "Lisbon"), ("Porto", "Porto")],
+    "Singapore": [("Singapore", "Singapore")],
+    "UAE": [("Dubai", "Dubai"), ("Abu Dhabi", "Abu Dhabi")],
+    "Tây Ban Nha": [("Barcelona", "Barcelona"), ("Madrid", "Madrid"), ("Seville", "Seville"), ("Valencia", "Valencia")],
+    "Ý": [("Venice", "Venice"), ("Rome", "Rome"), ("Milan", "Milan"), ("Florence", "Florence"), ("Naples", "Naples")],
+    "Thổ Nhĩ Kỳ": [("Istanbul", "Istanbul"), ("Ankara", "Ankara"), ("Izmir", "Izmir")],
+    "Đài Loan": [("Taipei", "Taipei"), ("Kaohsiung", "Kaohsiung"), ("Taichung", "Taichung")],
+}
+
+
+def same_country_cities(city: str, country: str) -> list[tuple[str, str]]:
+    """The brief's city first, then the other cities of its country (display, search name)."""
+    others = COUNTRY_CITIES.get(country, [])
+    first = next((c for c in others if c[0] == city), (city, city))
+    return [first] + [c for c in others if c[0] != city]
+
+
+def all_city_names() -> list[tuple[str, str]]:
+    seen = {c["city"]: c["city"] for c in CITIES}
+    for lst in COUNTRY_CITIES.values():
+        for display, search in lst:
+            seen.setdefault(display, search)
+    return list(seen.items())
+
+
 def pick_city(scene: str, used: set[str], rng: random.Random | None = None) -> dict:
     """Random city matching the scene, preferring ones not used yet."""
     rng = rng or random.Random()

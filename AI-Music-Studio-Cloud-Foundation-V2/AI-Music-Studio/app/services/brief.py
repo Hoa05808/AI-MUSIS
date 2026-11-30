@@ -51,13 +51,50 @@ def _finish(brief: dict, genre: str, source: str) -> dict:
     return brief
 
 
-def _rule_based(trends: dict, used: set[str]) -> dict:
+# Title building blocks per genre: "<start> <end>" plus city titles, so titles never repeat.
+TITLE_PARTS = {
+    "Vinahouse": (["Đêm", "Nhịp", "Sóng", "Quẩy", "Lắc", "Bay"],
+                  ["Không Ngủ", "Bass Căng", "Tới Sáng", "Cuồng Nhiệt", "Phố Đêm", "Cùng Ánh Đèn", "Bất Tận"]),
+    "Lofi Chill": (["Mưa", "Chiều", "Góc Phố", "Cà Phê", "Gió", "Đêm"],
+                   ["Bình Yên", "Hoài Niệm", "Lặng Lẽ", "Mùa Cũ", "Lúc 2 Giờ", "Dịu Dàng", "Trên Mái Hiên"]),
+    "Ballad": (["Lời", "Phố", "Hoàng Hôn", "Nỗi Nhớ", "Mùa", "Thương"],
+               ["Chưa Nói", "Vắng Em", "Cuối Cùng", "Không Tên", "Chia Xa", "Ngày Cũ", "Một Người"]),
+    "Rap / Hip-hop": (["Đường Phố", "Chất", "Lên", "Đèn", "Bước", "Giấc Mơ"],
+                      ["Của Tao", "Riêng", "Đỉnh", "Neon", "Không Lùi", "Thành Phố", "Không Dừng"]),
+    "EDM": (["Chạm", "Năng Lượng", "Đêm", "Bùng", "Tia", "Nhịp"],
+            ["Bầu Trời", "Mới", "Rực Sáng", "Không Giới Hạn", "Cháy", "Điện Quang", "Tự Do", "Vũ Trụ"]),
+    "V-Pop": (["Nắng", "Ngày", "Hẹn", "Thành Phố", "Yêu", "Cười"],
+              ["Trên Vai", "Đẹp Trời", "Cuối Tuần", "Tươi Vui", "Là Cứ Yêu", "Rạng Rỡ", "Cùng Em"]),
+}
+CITY_TITLES = ["{city} Về Đêm", "Đêm {city}", "Nhịp {city}", "{city} Không Ngủ", "Gió {city}", "Ánh Đèn {city}",
+               "Một Ngày Ở {city}", "{city} Gọi Tên"]
+
+
+def new_title(genre: str, city: str, used: set[str]) -> str:
+    """A title not used by any earlier project (genre list first, then combinations, then city titles)."""
+    taken = {t.strip().lower() for t in used}
+    starts, ends = TITLE_PARTS.get(genre, TITLE_PARTS["V-Pop"])
+    base = list(GENRES.get(genre, {}).get("titles", []))
+    combos = [f"{a} {b}" for a in starts for b in ends]
+    cities = [t.format(city=city) for t in CITY_TITLES]
+    for pool in (base, combos + cities):
+        random.shuffle(pool)
+        for t in pool:
+            if t.lower() not in taken:
+                return t
+    n = 2
+    while f"{base[0] if base else 'Bài Mới'} {n}".lower() in taken:
+        n += 1
+    return f"{base[0] if base else 'Bài Mới'} {n}"
+
+
+def _rule_based(trends: dict, used: set[str], used_titles: set[str] = frozenset()) -> dict:
     genre = trends["selected_genre"]
     g = GENRES[genre]
     city = pick_city(g["scene"], used)
     why = ("đang hot nhất trong các thể loại" if trends.get("mode") == "auto" else "theo lựa chọn của bạn")
     return _finish({
-        "title": random.choice(g["titles"]), "bpm": g["bpm"], "mood": g["mood"], "music_prompt": g["music_prompt"],
+        "title": new_title(genre, city["city"], used_titles), "bpm": g["bpm"], "mood": g["mood"], "music_prompt": g["music_prompt"],
         "city": city["city"], "country": city["country"], "street_search_query": city["query"], "scene": g["scene"],
         "reasoning": f"{genre} {why}; phố {city['city']} hợp không khí {g['mood']}.",
     }, genre, "rules")
@@ -91,10 +128,14 @@ def _claude(trends: dict, used: set[str]) -> dict:
     return _finish(json.loads(text), genre, "claude")
 
 
-def make_brief(trends: dict, used_cities: set[str]) -> dict:
+def make_brief(trends: dict, used_cities: set[str], used_titles: set[str] | None = None) -> dict:
+    used_titles = used_titles or set()
     if settings.anthropic_api_key:
         try:
-            return _claude(trends, used_cities)
+            brief = _claude(trends, used_cities)
+            if brief.get("title", "").strip().lower() in {t.strip().lower() for t in used_titles}:
+                brief["title"] = new_title(brief.get("genre", ""), brief.get("city", ""), used_titles)
+            return brief
         except Exception:
             logger.exception("Claude brief failed; falling back to rule-based brief")
-    return _rule_based(trends, used_cities)
+    return _rule_based(trends, used_cities, used_titles)
